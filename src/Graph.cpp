@@ -119,6 +119,9 @@ PlanResult GraphPlanner::poll(const PlanRequest& request) {
     if(!graph) {result.error=Error::Unsupported;return result;}
     if(!request.id || !request.expansionBudget || !graph->contains(request.from,request.profile)
         || !graph->contains(request.goal,request.profile)) {result.error=Error::Invalid;return result;}
+    if (near(request.from,request.goal)) {
+        result.status=PlanStatus::Found;result.route={graph->stamp(),request.goal,{}};return result;
+    }
     struct Previous {NodeId parent=0;LinkId link=0;std::optional<Step> first;};
     std::map<NodeId,std::uint64_t> distance;std::map<NodeId,Previous> previous;
     using QueueItem=std::pair<std::uint64_t,NodeId>;
@@ -151,7 +154,6 @@ PlanResult GraphPlanner::poll(const PlanRequest& request) {
     auto choose=[&](std::uint64_t cost,NodeId node,std::optional<Step> tail,std::vector<Step> route={}) {
         if(!best || cost<*best) {best=cost;end=node;suffix=std::move(tail);direct=std::move(route);}
     };
-    if(near(request.from,request.goal)) choose(0,0,{});
     for(const auto& node:graph->definition().nodes) if(near(request.goal,node.location) && distance.contains(node.id))
         choose(distance.at(node.id),node.id,{});
     for(const auto& link:graph->definition().links) if(graph->eligible(link,request.profile) && !link.traversal) {

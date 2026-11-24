@@ -22,6 +22,9 @@ void graph_clearance_capabilities_special_links_and_budget() {
     q.profile.capabilities=4;q.traversals={5};CHECK(planner.poll(q).status==PlanStatus::Found);
     q.profile.radius=2;CHECK(planner.poll(q).status==PlanStatus::Unreachable);
     q.profile=navtest::profile();q.profile.capabilities=4;q.expansionBudget=1;CHECK(planner.poll(q).error==Error::Budget);
+    auto zero=q;zero.goal=q.from;
+    const auto reached=planner.poll(zero);
+    CHECK(reached.status==PlanStatus::Found && reached.route.steps.empty());
     q.expansionBudget=100;q.profile.steering=Steering::Planar;q.profile.up={0,1,0};
     // A special action can change altitude; the ordinary horizontal last segment remains usable.
     CHECK(planner.poll(q).status==PlanStatus::Found);

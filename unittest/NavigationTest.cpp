@@ -4,6 +4,42 @@
 #include <limits>
 using namespace ayt::navigation;
 namespace {
+void graph_budget_excludes_more_expensive_branches() {
+    GraphDefinition graph;
+    graph.stamp={1,1};
+    graph.nodes={{1,{1,{0,0,0}}},{2,{1,{2,0,0}}},{3,{1,{0,0,2}}}};
+    graph.links={{1,1,2,1.0,2.0,1},{2,1,3,1.0,2.0,50}};
+    const auto space=GraphSpace::compile(graph);CHECK(space);
+    auto request=navtest::request(space.value,graph.nodes[0].location,graph.nodes[1].location);
+    request.expansionBudget=2;
+    const auto result=GraphPlanner{}.poll(request);
+    CHECK(result.status==PlanStatus::Found&&result.route.steps.size()==1);
+    CHECK(result.route.steps.front().link==1);
+}
+
+void graph_interior_rejects_vertical_and_reverse_goals() {
+    GraphDefinition graph;
+    graph.stamp={1,1};
+    graph.nodes={{1,{1,{0,0,0}}},{2,{1,{1e8,0,0}}}};
+    graph.links={{1,1,2,4.0,3.0,100}};
+    const auto space=GraphSpace::compile(graph);CHECK(space);
+    const Location start{1,{5e7,0,0}};
+    const Location backward{1,{5e7-1,0,0}};
+    const Location forward{1,{5e7+1,0,0}};
+    const Location raised{1,{5e7+1,.5,0}};
+    auto request=navtest::request(space.value,start,backward);
+    request.profile.steering=Steering::Planar;
+    CHECK(GraphPlanner{}.poll(request).status==PlanStatus::Unreachable);
+    CHECK(!space.value->accepts(space.value->step(graph.links.front(),start,backward),request.profile));
+    request.goal=forward;
+    CHECK(GraphPlanner{}.poll(request).status==PlanStatus::Found);
+    request.goal=raised;
+    CHECK(!space.value->contains(raised,request.profile));
+    CHECK(GraphPlanner{}.poll(request).error==Error::Invalid);
+    request.profile.steering=Steering::Spatial;
+    CHECK(GraphPlanner{}.poll(request).status==PlanStatus::Found);
+}
+
 void graph_validation_and_directed_interior_routes() {
     auto d=navtest::graph();auto space=GraphSpace::compile(d);CHECK(space);
     GraphPlanner planner;auto q=navtest::request(space.value,{1,{1,0,0}},{1,{2,0,0}});
@@ -302,6 +338,8 @@ void explicit_resume_restores_older_owner_task_without_weakening_begin_staleness
 }
 TEST_MAIN(
     RUN(graph_validation_and_directed_interior_routes);
+    RUN(graph_budget_excludes_more_expensive_branches);
+    RUN(graph_interior_rejects_vertical_and_reverse_goals);
     RUN(graph_clearance_capabilities_special_links_and_budget);
     RUN(graph_rejects_forged_routes_and_constrains_whole_corridor);
     RUN(navigator_follows_authored_three_dimensional_network);

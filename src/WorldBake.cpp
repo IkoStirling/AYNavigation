@@ -64,8 +64,18 @@ Result<BakeBox> boxOf(const entity::Entity& entity,
         if (topCount != 4 || topSum <= bottomSum) return {Error::Unsupported};
         const auto [lowestTop, highestTop] = std::minmax_element(top.begin(), top.end(),
             [](const auto& a, const auto& b) { return a.y < b.y; });
-        if (highestTop->y - lowestTop->y <= 1e-4)
+        if (highestTop->y - lowestTop->y <= 1e-4) {
+            const auto xz = [](const ayt::math::FVector3& point) {
+                return Vec3{point.x, 0, point.z};
+            };
+            const auto origin = xz(top[0]);
+            const auto u = xz(top[2]) - origin;
+            const auto v = xz(top[1]) - origin;
+            if (std::abs(dot(u, v)) > 1e-6 * length(u) * length(v))
+                return {Error::Unsupported};
+            result.topCorners = std::array{origin, xz(top[2]), xz(top[1])};
             return {Error::None, result};
+        }
         BakeBox topFootprint = result;
         topFootprint.minimum.x = topFootprint.minimum.z =
             std::numeric_limits<double>::infinity();

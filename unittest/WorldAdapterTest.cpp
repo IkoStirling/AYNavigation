@@ -1,4 +1,5 @@
 #include "Test.h"
+#include "Support.h"
 
 #include <AYNavigation/PhysicsVisibility.h>
 #include <AYNavigation/ConnectedSpaceSound.h>
@@ -57,6 +58,56 @@ constexpr auto targetId = "00000000000000000000000000000013";
 constexpr auto observerId = "00000000000000000000000000000014";
 constexpr auto upperFloorId = "00000000000000000000000000000015";
 constexpr auto rampId = "00000000000000000000000000000016";
+
+void rotated_floor_uses_its_own_support_rectangle()
+{
+    Fixture fixture;
+    auto* floor = fixture.box(floorId, {0, -0.25f, 0}, {5, 0.25f, 1});
+    for (float halfYaw : {0.0f, 0.39269908f, 0.78539816f}) {
+        floor->transform()->setRotation(0, std::sin(halfYaw), 0, std::cos(halfYaw));
+        StaticBakeWorld bake(86);
+        WorldBakeAdapter adapter(fixture.world, bake);
+        const auto graph = adapter.publishRegion(1, 1, floorId);
+        CHECK(graph && graph.value);
+        const auto& definition = graph.value->definition();
+        const auto matrix = floor->worldMatrix(1.0f);
+        const auto origin = matrix.transformPoint({0, 0, 0});
+        const auto u = matrix.transformPoint({1, 0, 0}) - origin;
+        const auto v = matrix.transformPoint({0, 0, 1}) - origin;
+        CHECK(definition.nodes.size() >= 9);
+        for (const auto& node : definition.nodes) {
+            const auto p = node.location.position;
+            CHECK(std::abs(p.x * u.x + p.z * u.z) <= 4.5001);
+            CHECK(std::abs(p.x * v.x + p.z * v.z) <= 0.5001);
+        }
+        const auto route = GraphPlanner{}.poll(navtest::request(graph.value,
+            definition.nodes.front().location, definition.nodes.back().location));
+        CHECK(route.status == PlanStatus::Found && !route.route.steps.empty());
+    }
+}
+
+void stacked_floors_still_check_lower_clearance()
+{
+    Fixture fixture;
+    fixture.box(floorId, {3, -0.5f, 3}, {3, 0.5f, 3});
+    auto* upper = fixture.box(upperFloorId, {3, 1.0f, 3}, {3, 0.3f, 3});
+    StaticBakeWorld bake(87);
+    WorldBakeAdapter adapter(fixture.world, bake);
+    const std::array<std::string_view, 2> floors{floorId, upperFloorId};
+    const auto low = adapter.publishRegion(1, 1, floors);
+    CHECK(low && low.value && bake.report().blockedCells == 36);
+
+    const Location from{1, {0.5, 0, 0.5}};
+    const Location to{1, {5.5, 0, 0.5}};
+    CHECK(GraphPlanner{}.poll(navtest::request(low.value, from, to)).status
+        != PlanStatus::Found);
+
+    upper->transform()->setPosition(3, 3, 3);
+    const auto high = adapter.publishRegion(1, 2, floors);
+    CHECK(high && high.value && bake.report().blockedCells == 0);
+    CHECK(GraphPlanner{}.poll(navtest::request(high.value, from, to)).status
+        == PlanStatus::Found);
+}
 
 void tilted_box_extracts_a_bounded_ramp()
 {
@@ -440,6 +491,8 @@ void connected_space_sight_uses_the_actual_opening_and_keeps_memory_atomic()
 
 TEST_MAIN(
     RUN(stacked_world_floor_extraction_preserves_published_graph);
+    RUN(rotated_floor_uses_its_own_support_rectangle);
+    RUN(stacked_floors_still_check_lower_clearance);
     RUN(tilted_box_extracts_a_bounded_ramp);
     RUN(world_geometry_and_unload);
     RUN(observed_static_geometry_refreshes_without_manual_version);

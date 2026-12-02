@@ -31,6 +31,26 @@ bool validBox(const BakeBox& box, bool floor)
                   : box.minimum.y < box.maximum.y);
 }
 
+bool validFlatFootprint(const BakeBox& box)
+{
+    if (!box.topCorners) return true;
+    const auto& [origin, alongU, alongV] = *box.topCorners;
+    const auto u = alongU - origin;
+    const auto v = alongV - origin;
+    if (!finite(origin) || !finite(alongU) || !finite(alongV)
+        || u.y != 0.0 || v.y != 0.0
+        || length(u) == 0.0 || length(v) == 0.0
+        || std::abs(dot(u, v)) > 1e-6 * length(u) * length(v))
+        return false;
+    const double tolerance = 1e-6 * std::max(length(u), length(v));
+    const auto inside = [&](Vec3 corner) {
+        return corner.x >= box.minimum.x - tolerance && corner.x <= box.maximum.x + tolerance
+            && corner.z >= box.minimum.z - tolerance && corner.z <= box.maximum.z + tolerance;
+    };
+    return inside(origin) && inside(alongU) && inside(alongV)
+        && inside(origin + u + v);
+}
+
 bool overlapXZ(const BakeBox& a, const BakeBox& b) noexcept
 {
     return a.minimum.x < b.maximum.x && a.maximum.x > b.minimum.x
@@ -39,7 +59,7 @@ bool overlapXZ(const BakeBox& a, const BakeBox& b) noexcept
 
 bool validRamp(const BakeRamp& ramp)
 {
-    if (!validBox(ramp.footprint, true)) return false;
+    if (!validBox(ramp.footprint, true) || ramp.footprint.topCorners) return false;
     const double heights[]{ramp.y00, ramp.y10, ramp.y01, ramp.y11};
     for (double y : heights)
         if (!std::isfinite(y) || y < ramp.footprint.minimum.y
@@ -126,13 +146,24 @@ bool clearCorridor(const BakeRegion& region, const BakeBox& floor, Vec3 a, Vec3 
     const double maxX = std::max(a.x, b.x) + half;
     const double minZ = std::min(a.z, b.z) - half;
     const double maxZ = std::max(a.z, b.z) + half;
-    if (minX < floor.minimum.x || maxX > floor.maximum.x
-        || minZ < floor.minimum.z || maxZ > floor.maximum.z)
+    if (!floor.topCorners && (minX < floor.minimum.x || maxX > floor.maximum.x
+        || minZ < floor.minimum.z || maxZ > floor.maximum.z))
         return false;
     for (const auto& blocker : region.blockers)
         if (intersects(minX, maxX, minZ, maxZ, blocker,
                        minFloorY, maxFloorY, height))
             return false;
+    // The same authored Box can support its own grid and obstruct an actor
+    // on another surface. The primary heightfield is authored as samples,
+    // so it is not treated as a solid filled AABB.
+    const auto intersectsOtherFloor = [&](const BakeBox& other) {
+        return &other != &floor && other.maximum.y > other.minimum.y
+            && intersects(minX, maxX, minZ, maxZ, other,
+                          minFloorY, maxFloorY, height);
+    };
+    if (!region.primaryHeightfield && intersectsOtherFloor(region.floor)) return false;
+    if (std::any_of(region.additionalFloors.begin(), region.additionalFloors.end(),
+                    intersectsOtherFloor)) return false;
     return true;
 }
 
@@ -156,13 +187,15 @@ Result<std::shared_ptr<const GraphSpace>> StaticBakeWorld::publishRegion(
     BakeRegion region)
 {
     if (!region.id || !region.contentVersion || !validBox(region.floor, true)
+        || !validFlatFootprint(region.floor)
+        || (region.floor.topCorners && region.primaryHeightfield)
         || region.additionalFloors.size() + region.ramps.size() > 16
         || (region.primaryHeightfield
             && !validHeightfield(region.floor, *region.primaryHeightfield,
                                  _config.cellSize)))
         return {Error::Invalid};
     for (const auto& floor : region.additionalFloors)
-        if (!validBox(floor, true)) return {Error::Invalid};
+        if (!validBox(floor, true) || !validFlatFootprint(floor)) return {Error::Invalid};
     for (std::size_t i = 0; i <= region.additionalFloors.size(); ++i) {
         const auto& a = i == 0 ? region.floor : region.additionalFloors[i - 1];
         for (std::size_t j = i + 1; j <= region.additionalFloors.size(); ++j) {
@@ -270,8 +303,17 @@ Result<StaticBakeWorld::RegionFragment> StaticBakeWorld::bakeRegion(
         const auto& floor = floorAt(surface);
         const auto* ramp = rampAt(surface);
         const auto* field = fieldAt(surface);
-        const double dx = floor.maximum.x - floor.minimum.x;
-        const double dz = floor.maximum.z - floor.minimum.z;
+        Vec3 origin{floor.minimum.x, 0.0, floor.minimum.z};
+        Vec3 extentX{floor.maximum.x - floor.minimum.x, 0.0, 0.0};
+        Vec3 extentZ{0.0, 0.0, floor.maximum.z - floor.minimum.z};
+        if (floor.topCorners) {
+            const auto& [first, alongX, alongZ] = *floor.topCorners;
+            origin = first;
+            extentX = alongX - first;
+            extentZ = alongZ - first;
+        }
+        const double dx = length(extentX);
+        const double dz = length(extentZ);
         if (!std::isfinite(dx) || !std::isfinite(dz)
             || dx < _config.cellSize || dz < _config.cellSize)
             return {Error::Invalid};
@@ -287,12 +329,17 @@ Result<StaticBakeWorld::RegionFragment> StaticBakeWorld::bakeRegion(
             return {Error::Budget};
         fragment.cells += nx * nz;
         RegionGrid grid{nx, nz, std::vector<NodeId>(nx * nz, 0)};
+        const auto directionX = extentX * (1.0 / dx);
+        const auto directionZ = extentZ * (1.0 / dz);
+        // Cardinal neighbors in this frame stay inside the same convex
+        // support rectangle as their endpoints, including the corridor width.
         for (std::size_t z = 0; z < nz; ++z) {
             for (std::size_t x = 0; x < nx; ++x) {
-                const double worldX = floor.minimum.x + (double(x) + 0.5) * _config.cellSize;
-                const double worldZ = floor.minimum.z + (double(z) + 0.5) * _config.cellSize;
-                const Vec3 center{worldX,
-                    surfaceY(floor, ramp, field, worldX, worldZ), worldZ};
+                const auto point = origin
+                    + directionX * ((double(x) + 0.5) * _config.cellSize)
+                    + directionZ * ((double(z) + 0.5) * _config.cellSize);
+                const Vec3 center{point.x,
+                    surfaceY(floor, ramp, field, point.x, point.z), point.z};
                 if (!clearCorridor(region, floor, center, center,
                                    _config.corridorWidth, _config.agentHeight,
                                    center.y, center.y)) {

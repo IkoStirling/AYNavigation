@@ -17,9 +17,15 @@ Projection project(Vec3 p,Vec3 a,Vec3 b) {
 bool on(const GraphSpace& graph,const Link& link,Location location,const Profile& profile,Projection* out=nullptr) {
     const auto& a=graph.node(link.from)->location;const auto& b=graph.node(link.to)->location;
     if(link.traversal || location.region!=a.region || !finite(location.position)) return false;
+    if(profile.steering==Steering::Planar
+        && std::abs(dot(location.position-a.position,normalized(profile.up)))>epsilon) return false;
     const auto projection=project(location.position,a.position,b.position);
     if(out) *out=projection;
     return projection.distance<=link.width*.5-profile.radius+epsilon;
+}
+bool forward(const GraphSpace& graph,const Link& link,Projection start,Projection goal) {
+    const auto delta=graph.node(link.to)->location.position-graph.node(link.from)->location.position;
+    return (start.along-goal.along)*length(delta)<=epsilon;
 }
 std::uint64_t partCost(const Link& link,double fraction) {
     return std::uint64_t(std::ceil(double(link.cost)*std::clamp(fraction,0.0,1.0)));
@@ -84,7 +90,8 @@ bool GraphSpace::accepts(const Step& step,const Profile& profile) const {
         || step.capacity!=edge->capacity || step.halfWidth!=edge->width*.5) return false;
     if(edge->traversal) return near(step.from,node(edge->from)->location) && near(step.to,node(edge->to)->location);
     Projection a,b;
-    return on(*this,*edge,step.from,profile,&a) && on(*this,*edge,step.to,profile,&b) && b.along+epsilon>=a.along;
+    return on(*this,*edge,step.from,profile,&a) && on(*this,*edge,step.to,profile,&b)
+        && forward(*this,*edge,a,b);
 }
 bool GraphSpace::permits(const Step& step,Location from,Location to,const Profile& profile) const {
     if(step.traversal || from.region!=to.region) return false;
@@ -138,10 +145,36 @@ PlanResult GraphPlanner::poll(const PlanRequest& request) {
     }
     std::map<NodeId,std::vector<const Link*>> outgoing;
     for(const auto& link:graph->definition().links) if(graph->eligible(link,request.profile) && allowed(request,link.traversal)) outgoing[link.from].push_back(&link);
+    using RankedCost=std::pair<std::uint64_t,std::size_t>;
+    struct Terminal {RankedCost score;std::optional<Step> suffix;};
+    std::map<NodeId,std::vector<Terminal>> terminals;
+    std::optional<RankedCost> best;NodeId end=0;std::optional<Step> suffix;std::vector<Step> direct;
+    auto choose=[&](RankedCost score,NodeId node,std::optional<Step> tail,std::vector<Step> route={}) {
+        if(!best || score<*best) {best=score;end=node;suffix=std::move(tail);direct=std::move(route);}
+    };
+    // Preserve authored tie order independently of the order Dijkstra settles nodes.
+    std::size_t rank=0;
+    for(const auto& node:graph->definition().nodes) if(near(request.goal,node.location))
+        terminals[node.id].push_back({{0,rank++},{}});
+    for(const auto& link:graph->definition().links) if(graph->eligible(link,request.profile) && !link.traversal) {
+        Projection goal,start;
+        if(!on(*graph,link,request.goal,request.profile,&goal)) continue;
+        terminals[link.from].push_back({{partCost(link,goal.along),rank++},
+            graph->step(link,graph->node(link.from)->location,request.goal)});
+        if(on(*graph,link,request.from,request.profile,&start) && forward(*graph,link,start,goal))
+            choose({partCost(link,goal.along-start.along),rank++},0,{},
+                {graph->step(link,request.from,request.goal)});
+    }
     std::size_t expansions=0;
     while(!queue.empty()) {
         const auto [cost,id]=queue.top();queue.pop();if(distance.at(id)!=cost) continue;
+        // Every remaining path costs at least this much. More expensive
+        // branches cannot affect the result or consume its expansion budget.
+        if(best && cost>best->first) break;
         if(++expansions>request.expansionBudget) {result.error=Error::Budget;return result;}
+        if(const auto it=terminals.find(id);it!=terminals.end())
+            for(const auto& terminal:it->second)
+                choose({cost+terminal.score.first,terminal.score.second},id,terminal.suffix);
         for(const auto* link:outgoing[id]) {
             if(cost>UINT64_MAX-link->cost) {result.error=Error::Budget;return result;}
             const auto next=cost+link->cost;const auto it=distance.find(link->to);
@@ -149,19 +182,6 @@ PlanResult GraphPlanner::poll(const PlanRequest& request) {
                 distance[link->to]=next;previous[link->to]={id,link->id,{}};queue.emplace(next,link->to);
             }
         }
-    }
-    std::optional<std::uint64_t> best;NodeId end=0;std::optional<Step> suffix;std::vector<Step> direct;
-    auto choose=[&](std::uint64_t cost,NodeId node,std::optional<Step> tail,std::vector<Step> route={}) {
-        if(!best || cost<*best) {best=cost;end=node;suffix=std::move(tail);direct=std::move(route);}
-    };
-    for(const auto& node:graph->definition().nodes) if(near(request.goal,node.location) && distance.contains(node.id))
-        choose(distance.at(node.id),node.id,{});
-    for(const auto& link:graph->definition().links) if(graph->eligible(link,request.profile) && !link.traversal) {
-        Projection goal,start;if(!on(*graph,link,request.goal,request.profile,&goal)) continue;
-        if(distance.contains(link.from)) choose(distance.at(link.from)+partCost(link,goal.along),link.from,
-            graph->step(link,graph->node(link.from)->location,request.goal));
-        if(on(*graph,link,request.from,request.profile,&start) && start.along<=goal.along+epsilon)
-            choose(partCost(link,goal.along-start.along),0,{}, {graph->step(link,request.from,request.goal)});
     }
     if(!best) {result.status=PlanStatus::Unreachable;result.error=Error::NoPath;return result;}
     std::vector<Step> reverse;

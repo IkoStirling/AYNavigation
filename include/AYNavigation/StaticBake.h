@@ -2,6 +2,7 @@
 
 #include <AYNavigation/Graph.h>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -14,6 +15,10 @@ namespace ayt::navigation {
 struct BakeBox {
     Vec3 minimum;
     Vec3 maximum;
+    /// Optional horizontal support rectangle for a flat floor. The first
+    /// point is a corner and the remaining points are its two neighbors.
+    /// Only X and Z participate. The AABB still bounds the solid box.
+    std::optional<std::array<Vec3, 3>> topCorners;
     bool operator==(const BakeBox&) const = default;
 };
 

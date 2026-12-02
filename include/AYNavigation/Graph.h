@@ -40,6 +40,7 @@ private:
 };
 /// Default bounded Dijkstra planner for GraphSpace. Stable (cost,node/link ID) ordering, capability
 /// and dimension-aware clearance, interior directed-corridor starts/goals and cross-region links.
+/// Frontier nodes more costly than the best complete route do not consume budget.
 class GraphPlanner final:public Planner {
 public:
     PlanResult poll(const PlanRequest&) override;

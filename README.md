@@ -55,6 +55,9 @@ after static collider edits, then publish a changed graph to Navigator.
 One region may contain one primary horizontal floor and up to 16 additional flat
 floors or planar ramps. Each surface has an independent grid; an authored directed
 same-region `BakeConnection` with a registered traversal kind joins selected levels.
+The World adapter follows the actual horizontal Box top when the floor turns
+around the vertical axis. A solid flat floor also limits head clearance on
+other surfaces, using its world-space bounds for conservative blocking.
 Overlapping flat floors at the same height, and any ramp overlapping another
 surface in XZ interior, are rejected before publication. Ordinary ramp links
 respect `BakeConfig::maxRisePerHorizontal`; use Spatial steering and a motor
@@ -268,7 +271,9 @@ The boundaries are intentionally replaceable:
   arrival; override acceptArrival for heading, docking or other game conditions.
 
 `GraphPlanner` is bounded Dijkstra with stable cost/ID order, interior corridor starts/goals,
-clearance/capability filtering and cross-region special links. `VolumeSpace` is an explicitly
+clearance/capability filtering and cross-region special links. Nodes more costly than the
+best complete route consume no expansions. Planar paths keep interior points on their
+corridor plane, and reverse progress is checked in world units. `VolumeSpace` is an explicitly
 empty set of convex boxes; `DirectPlanner` proposes a straight route accepted by the space.
 They are examples/default backends, not a universal NavMesh/voxel/grid solver.
 

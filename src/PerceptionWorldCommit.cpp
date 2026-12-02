@@ -34,7 +34,7 @@ Json locationJson(Location value) {
         value.position.y, value.position.z});
 }
 Location readLocation(const Json& value) {
-    if (!value.is_array() || value.size() != 4)
+    if (!value.is_array() || value.size() != 4 || !value.at(0).is_number_unsigned())
         throw std::runtime_error("invalid location");
     return {value.at(0).get<RegionId>(),
         {value.at(1).get<double>(), value.at(2).get<double>(),
@@ -98,8 +98,12 @@ bool decodePerceptionWorldCandidate(std::string_view text,
             || !owner.at(1).is_number_unsigned()
             || !owner.at(2).is_number_unsigned()
             || !root.at("tick").is_number_unsigned()
-            || !decision.is_array() || decision.size() != 3)
+            || !decision.is_array() || decision.size() != 3
+            || !decision.at(0).is_number_unsigned())
             return fail(error, "invalid perception World section shape");
+        const auto mode = decision.at(0).get<std::uint64_t>();
+        if (mode > static_cast<std::uint64_t>(PursuitMode::Chase))
+            return fail(error, "invalid perception decision mode");
         PerceptionWorldCandidate candidate;
         candidate.ledger.owner = {owner.at(0).get<std::string>(),
             owner.at(1).get<std::uint64_t>(),
@@ -108,7 +112,7 @@ bool decodePerceptionWorldCandidate(std::string_view text,
         candidate.ledger.lastFingerprint =
             root.at("fingerprint").get<std::string>();
         candidate.decision = {
-            static_cast<PursuitMode>(decision.at(0).get<int>()),
+            static_cast<PursuitMode>(mode),
             decision.at(1).get<std::string>(), readLocation(decision.at(2))};
         candidate.ledger.lastDecision = candidate.decision;
         if (!decodePerceptionMemorySnapshot(
@@ -157,7 +161,7 @@ PerceptionWorldCommitStatus commitPerceptionWorldTick(
         auto staged = memory;
         auto updated = staged.update(tick, eye, forward, targets, sounds,
             home, visibility, soundTravel, sightTravel);
-        if (!updated || !preflight(ledger.owner))
+        if (!updated || !validDecision(updated.value) || !preflight(ledger.owner))
             return PerceptionWorldCommitStatus::Rejected;
         PerceptionWorldCandidate candidate;
         candidate.ledger = ledger;

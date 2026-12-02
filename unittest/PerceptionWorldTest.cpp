@@ -99,9 +99,37 @@ void saved_npc_memory_replays_without_resensing_or_losing_sound_receipts() {
     forged["owner"][1] = -1;
     CHECK(!decodePerceptionWorldCandidate(forged.dump(), unchanged));
     CHECK(unchanged.ledger.owner.generation == 1);
+    forged = nlohmann::json::parse(saved);
+    forged["decision"][0] = 2.5;
+    CHECK(!decodePerceptionWorldCandidate(forged.dump(), unchanged));
+    forged = nlohmann::json::parse(saved);
+    forged["decision"][2][0] = -1;
+    CHECK(!decodePerceptionWorldCandidate(forged.dump(), unchanged));
+    CHECK(unchanged.decision.goal == restored.decision.goal);
+}
+
+void world_commit_rejects_an_unserializable_decision_before_save() {
+    PerceptionMemory memory;
+    PerceptionWorldLedger ledger{{"npc/a", 1, 4}};
+    Clear clear;
+    const Location home{1,{0,0,0}};
+    std::array targets{SightTarget{std::string(129,'a'),{1,{1,0,0}}, {}}};
+    int saves=0;
+    PursuitDecision decision;
+    const auto commit = [&](std::uint64_t tick) {
+        return commitPerceptionWorldTick(memory,ledger,"test",tick,home,{1,0,0},
+            targets,{},home,clear,[](const auto&) { return true; },
+            [&](const auto&) { ++saves;return true; },decision);
+    };
+    CHECK(commit(1)==PerceptionWorldCommitStatus::Rejected);
+    CHECK(!saves && !ledger.lastTick && !memory.snapshot().lastTick);
+    targets.front().persistentId.pop_back();
+    CHECK(commit(1)==PerceptionWorldCommitStatus::Committed);
+    CHECK(commit(2)==PerceptionWorldCommitStatus::Committed && saves==2);
 }
 }
 
 TEST_MAIN(
     RUN(saved_npc_memory_replays_without_resensing_or_losing_sound_receipts);
+    RUN(world_commit_rejects_an_unserializable_decision_before_save);
 )

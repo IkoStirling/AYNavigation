@@ -65,7 +65,9 @@ that can follow the slope because Planar steering rejects vertical velocity.
 The primary floor may instead carry `BakeHeightfield` with 2..64 row-major
 samples per axis spanning its XZ bounds. Heights must be finite and inside its
 Y bounds, with sample spacing at least a quarter of the bake cell size. Node
-heights are bilinear; each ordinary link samples sixteen points so a ridge
+heights are bilinear by default. Set `BakeHeightInterpolation::MinCornerToMaxCorner`
+to match a heightfield triangulated along its minimum-to-maximum XZ diagonal.
+Each ordinary link samples sixteen points so a ridge
 between equal-height endpoints can block passage. Authored heightfield changes
 participate in `refreshRegion` versioning. The Box World adapter does not
 extract terrain; a game or terrain tool supplies the samples and a motor that

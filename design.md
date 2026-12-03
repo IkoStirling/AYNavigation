@@ -313,7 +313,9 @@ An optional `BakeHeightfield` replaces the primary floor's constant top Y.
 Its 2..64 by 2..64 row-major finite samples span the full XZ footprint and
 stay inside the floor's Y bounds. Spacing must be at least one quarter of the
 bake cell size, bounding subcell detail relative to the route grid. Cell
-centers use bilinear height; each ordinary link samples sixteen intermediate
+centers use the selected cell interpolation. The default is bilinear. The
+minimum-to-maximum diagonal mode uses the height on each individual triangle.
+Each ordinary link samples sixteen intermediate
 positions and checks local rise against `maxRisePerHorizontal`. The sampled
 height envelope also enters blocker headroom checks along a link, so a ridge
 between equal-height endpoint nodes cannot silently connect them. This is a

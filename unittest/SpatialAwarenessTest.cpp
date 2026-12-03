@@ -360,6 +360,25 @@ void planarRampRespectsGradeAndAtomicRevision()
 
 void nonplanarHeightfieldBakesAndRejectsHiddenCliffs()
 {
+    auto corner = room(1, 0.0, 1.0);
+    corner.floor.maximum = {1.0, 4.0, 1.0};
+    corner.primaryHeightfield = BakeHeightfield{2, 2, {0.0, 0.0, 0.0, 4.0}};
+    StaticBakeWorld cornerBake(96);
+    const auto bilinear = cornerBake.publishRegion(corner);
+    check(bool(bilinear) && bilinear.value->definition().nodes.size() == 1
+        && bilinear.value->definition().nodes.front().location.position.y == 1.0,
+        "the default heightfield remains bilinear");
+    corner.contentVersion = 2;
+    corner.primaryHeightfield->interpolation = BakeHeightInterpolation::MinCornerToMaxCorner;
+    const auto triangulated = cornerBake.publishRegion(corner);
+    check(bool(triangulated) && triangulated.value->definition().nodes.size() == 1
+        && triangulated.value->definition().nodes.front().location.position.y == 2.0,
+        "a diagonal heightfield matches the height of the collider triangles");
+    corner.contentVersion = 3;
+    corner.primaryHeightfield->interpolation = static_cast<BakeHeightInterpolation>(255);
+    check(cornerBake.publishRegion(corner).error == Error::Invalid,
+        "unknown height interpolation does not replace the published surface");
+
     auto region = room(1, 0.0, 4.0);
     region.floor.minimum.y = 0.0;
     region.floor.maximum.y = 2.0;

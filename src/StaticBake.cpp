@@ -75,6 +75,8 @@ bool validHeightfield(const BakeBox& floor, const BakeHeightfield& field,
         || field.columns > 64 || field.rows > 64
         || field.heights.size()
             != std::size_t(field.columns) * std::size_t(field.rows)
+        || (field.interpolation != BakeHeightInterpolation::Bilinear
+            && field.interpolation != BakeHeightInterpolation::MinCornerToMaxCorner)
         || !std::isfinite(bakeCellSize) || bakeCellSize <= 0.0)
         return false;
     const double spacingX = (floor.maximum.x - floor.minimum.x)
@@ -113,6 +115,11 @@ double surfaceY(const BakeBox& floor, const BakeRamp* ramp,
         const double y10 = values[z0 * stride + x0 + 1];
         const double y01 = values[(z0 + 1) * stride + x0];
         const double y11 = values[(z0 + 1) * stride + x0 + 1];
+        if (field->interpolation == BakeHeightInterpolation::MinCornerToMaxCorner) {
+            return fx <= fz
+                ? (1.0 - fz) * y00 + (fz - fx) * y01 + fx * y11
+                : (1.0 - fx) * y00 + (fx - fz) * y10 + fz * y11;
+        }
         return (1.0 - fx) * (1.0 - fz) * y00
             + fx * (1.0 - fz) * y10
             + (1.0 - fx) * fz * y01 + fx * fz * y11;

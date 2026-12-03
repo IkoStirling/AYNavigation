@@ -31,6 +31,13 @@ struct BakeRamp {
     bool operator==(const BakeRamp&) const = default;
 };
 
+/// Height interpolation between samples of one grid cell.
+enum class BakeHeightInterpolation : std::uint8_t {
+    Bilinear,
+    /// Triangulate each cell along (minX,minZ) to (maxX,maxZ).
+    MinCornerToMaxCorner
+};
+
 /// Optional nonplanar top for the primary region floor. Row-major height
 /// samples span the floor's full XZ footprint, including all four corners.
 /// The Host supplies 2..64 samples per axis. Every sample lies within the
@@ -39,6 +46,7 @@ struct BakeRamp {
 struct BakeHeightfield {
     std::uint32_t columns = 0, rows = 0;
     std::vector<double> heights;
+    BakeHeightInterpolation interpolation = BakeHeightInterpolation::Bilinear;
     bool operator==(const BakeHeightfield&) const = default;
 };
 
